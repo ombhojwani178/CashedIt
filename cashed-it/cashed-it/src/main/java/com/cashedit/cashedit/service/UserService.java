@@ -3,7 +3,13 @@ package com.cashedit.cashedit.service;
 import com.cashedit.cashedit.dto.*;
 import com.cashedit.cashedit.entity.User;
 import com.cashedit.cashedit.mapper.UserMapper;
-import com.cashedit.cashedit.repository.UserRepository;
+import com.cashedit.cashedit.repository.*;
+import com.cashedit.cashedit.mapper.CategoryMapper;
+import com.cashedit.cashedit.mapper.ExpenseMapper;
+import com.cashedit.cashedit.entity.Preferences;
+import com.cashedit.cashedit.config.AccountPrincipal;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -19,7 +25,15 @@ public class UserService {
     private final UserRepository users;
     private final PasswordEncoder encoder;
 
-    public UserService(UserRepository users, PasswordEncoder encoder) {
+    private final CategoryRepository categories;
+    private final ExpenseRepository expenses;
+    private final AccountSessions sessions;
+
+    public UserService(UserRepository users, PasswordEncoder encoder, CategoryRepository categories,
+                       ExpenseRepository expenses, AccountSessions sessions) {
+        this.categories = categories;
+        this.expenses = expenses;
+        this.sessions = sessions;
         this.users = users;
         this.encoder = encoder;
     }
@@ -47,8 +61,62 @@ public class UserService {
     }
 
     public User current() {
-        String email = SecurityContextHolder.getContext().getAuthentication().getName();
-        return users.findByEmail(email).filter(User::isEnabled)
+        var principal = (AccountPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+        return users.findByEmail(principal.getUsername()).filter(User::isEnabled)
+                .filter(user -> user.getSessionVersion() == principal.sessionVersion())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Sign in again."));
+    }
+
+    @Transactional
+    public UserResponse rename(String name) {
+        User user = current();
+        user.rename(name.strip());
+        return UserMapper.toResponse(user);
+    }
+
+    @Transactional
+    public Preferences savePreferences(Preferences preferences) {
+        current().setPreferences(preferences);
+        return preferences;
+    }
+
+    @Transactional
+    public void changePassword(PasswordRequest body) {
+        var user = current();
+        checkPassword(body.currentPassword());
+        checkPassword(body.newPassword());
+        if (!encoder.matches(body.currentPassword(), user.getPasswordHash())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is incorrect.");
+        }
+        if (!body.newPassword().equals(body.confirmPassword())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "New passwords do not match.");
+        }
+        if (encoder.matches(body.newPassword(), user.getPasswordHash())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a different password.");
+        }
+        user.replacePassword(encoder.encode(body.newPassword()));
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCommit() {
+                sessions.revoke(user.getEmail(), user.getSessionVersion());
+                SecurityContextHolder.clearContext();
+            }
+        });
+    }
+
+    public record Statistics(long transactions, long categories) {}
+
+    @Transactional(readOnly = true)
+    public Statistics statistics() {
+        var id = current().getId();
+        return new Statistics(expenses.countByUserId(id), categories.countByUserId(id));
+    }
+
+    @Transactional(readOnly = true)
+    public FinancialExport export() {
+        var id = current().getId();
+        return new FinancialExport("INR",
+                categories.findByUserId(id).stream().map(CategoryMapper::toResponse).toList(),
+                expenses.findByUserIdOrderByExpenseDateDescIdDesc(id).stream()
+                        .map(ExpenseMapper::toResponse).toList());
     }
 }

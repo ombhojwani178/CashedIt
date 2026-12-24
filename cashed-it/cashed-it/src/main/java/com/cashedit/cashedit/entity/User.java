@@ -20,6 +20,21 @@ public class User {
     private Instant updatedAt;
     private boolean enabled = true;
 
+    @Embedded
+    private Preferences preferences = Preferences.defaults();
+    private long sessionVersion;
+    @Version
+    private long rowVersion;
+
+    public Preferences getPreferences() { return preferences; }
+    public void setPreferences(Preferences preferences) { this.preferences = preferences; }
+    public void rename(String name) { fullName = name; }
+    public long getSessionVersion() { return sessionVersion; }
+    public void replacePassword(String hash) {
+        passwordHash = hash;
+        sessionVersion++;
+    }
+
     protected User() {}
 
     public User(String fullName, String email, String passwordHash) {
@@ -29,7 +44,7 @@ public class User {
     }
 
     @PrePersist
-    void created() { createdAt = updatedAt = Instant.now(); }
+    void created() { createdAt = updatedAt = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS); }
 
     @PreUpdate
     void updated() { updatedAt = Instant.now(); }

@@ -11,6 +11,7 @@ import java.util.Optional;
 
 public interface ExpenseRepository
         extends Repository<Expense, Long> {
+    long countByUserId(Long userId);
     Expense save(Expense expense);
     void delete(Expense expense);
 

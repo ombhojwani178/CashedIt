@@ -1,3 +1,7 @@
 package com.cashedit.cashedit.dto;
 
-public record UserResponse(Long id, String fullName, String email) {}
+import com.cashedit.cashedit.entity.Preferences;
+import java.time.Instant;
+
+public record UserResponse(Long id, String fullName, String email, Instant createdAt,
+                           Preferences preferences) {}

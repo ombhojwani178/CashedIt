@@ -10,7 +10,6 @@ import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -29,8 +28,7 @@ public class SecurityConfig {
         var provider = new DaoAuthenticationProvider(email -> {
             var account = users.findByEmail(email)
                     .orElseThrow(() -> new UsernameNotFoundException("Invalid credentials"));
-            return User.withUsername(account.getEmail()).password(account.getPasswordHash())
-                    .disabled(!account.isEnabled()).roles("USER").build();
+            return new AccountPrincipal(account);
         });
         provider.setPasswordEncoder(encoder);
         return new ProviderManager(provider);

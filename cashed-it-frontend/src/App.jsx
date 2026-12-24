@@ -1,3 +1,5 @@
+import AccountSettings from "./AccountSettings.jsx";
+import { initials, period, periodSeries, inPeriod } from "./account.js";
 import React, { useState, useEffect, useRef, useMemo, useId } from "react";
 import {
   NavLink,
@@ -68,13 +70,10 @@ import { apiFor, resetDemo } from "./api.js";
 import {
   today,
   monthLabel,
-  shiftMonth,
   formatMoney,
   formatDate,
   total,
   breakdown,
-  dailySeries,
-  monthExpenses,
   sortNewest,
   filterExpenses,
   validateExpense,
@@ -157,23 +156,24 @@ function IconButton({ icon: Icon, label, ...props }) {
     </button>
   );
 }
-function MonthPicker({ month, setMonth }) {
+const DateStyle = React.createContext("medium");
+function MonthPicker({ range, setMonth }) {
   return (
     <div className="month-picker">
       <IconButton
         icon={ChevronLeft}
-        label="Previous month"
-        onClick={() => setMonth(shiftMonth(month, -1))}
+        label={"Previous " + range.unit}
+        onClick={() => setMonth(offset => offset - 1)}
       />
       <span>
         <CalendarDays size={14} />
-        {monthLabel(month)}
+        {range.label}
       </span>
       <IconButton
         icon={ChevronRight}
-        label="Next month"
-        disabled={month >= today().slice(0, 7)}
-        onClick={() => setMonth(shiftMonth(month, 1))}
+        label={"Next " + range.unit}
+        disabled={range.end > today()}
+        onClick={() => setMonth(offset => offset + 1)}
       />
     </div>
   );
@@ -242,8 +242,8 @@ function CurrencyTooltip({ active, payload, label, labelPrefix = "Day" }) {
     </div>
   );
 }
-function SpendingChart({ expenses, month }) {
-  const data = dailySeries(expenses, month);
+function SpendingChart({ expenses, range }) {
+  const data = periodSeries(expenses, range);
   const has = data.some((x) => x.cents > 0);
   const peak = data.reduce(
     (best, v, j) => (v.cents > data[best].cents ? j : best),
@@ -253,7 +253,7 @@ function SpendingChart({ expenses, month }) {
     <div
       className="spending-chart"
       role="img"
-      aria-label={`Daily spending in ${monthLabel(month)}. Total ${money(total(monthExpenses(expenses, month)))}.`}
+      aria-label={`Daily spending in ${range.label}. Total ${money(total(expenses))}.`}
     >
       {has ? (
         <ResponsiveContainer width="100%" height="100%">
@@ -273,7 +273,7 @@ function SpendingChart({ expenses, month }) {
               tickLine={false}
               tick={{ fill: "var(--muted)", fontSize: 10 }}
               tickFormatter={(d) =>
-                [1, 5, 10, 15, 20, 25, 30].includes(d)
+                range.unit === "week" || [1, 5, 10, 15, 20, 25, 30].includes(d)
                   ? String(d).padStart(2, "0")
                   : ""
               }
@@ -311,7 +311,7 @@ function SpendingChart({ expenses, month }) {
         </ResponsiveContainer>
       ) : (
         <div className="chart-empty">
-          <span>No spending recorded this month.</span>
+          <span>No spending recorded this {range.unit}.</span>
         </div>
       )}
     </div>
@@ -402,6 +402,7 @@ function ExpenseTable({
   compact = false,
   emptyAction,
 }) {
+  const dateStyle = React.useContext(DateStyle);
   return rows.length ? (
     <div className="table-wrap">
       <table>
@@ -434,7 +435,7 @@ function ExpenseTable({
               <td>
                 <span className="category-tag">{e.categoryName}</span>
               </td>
-              <td className="date-cell">{formatDate(e.expenseDate)}</td>
+              <td className="date-cell">{formatDate(e.expenseDate, dateStyle)}</td>
               <td className="numeric amount mono">
                 {money(toCents(e.amount))}
               </td>
@@ -466,15 +467,16 @@ function ExpenseTable({
   );
 }
 function Overview({ user, expenses, month, setMonth, onAdd, onEdit, onDelete }) {
-  const items = monthExpenses(expenses, month),
+  const range = period(user?.preferences, month);
+  const items = inPeriod(expenses, range),
     sum = total(items),
-    prev = total(monthExpenses(expenses, shiftMonth(month, -1))),
+    prev = total(inPeriod(expenses, period(user?.preferences, month - 1))),
     delta = prev ? ((sum - prev) / prev) * 100 : null;
   const parts = breakdown(items);
   return (
     <>
       <PageTitle title="Overview" subtitle={user ? "Welcome back, " + user.fullName.split(/\s+/)[0] + "." : "Your spending, in perspective."}>
-        <MonthPicker month={month} setMonth={setMonth} />
+        <MonthPicker range={range} setMonth={setMonth} />
         <Button icon={Plus} onClick={onAdd}>
           Add expense
         </Button>
@@ -482,7 +484,7 @@ function Overview({ user, expenses, month, setMonth, onAdd, onEdit, onDelete }) 
       <div className="overview-grid">
         <section className="panel hero-panel">
           <div className="panel-heading">
-            <span className="eyebrow">Total spent · {monthLabel(month)}</span>
+            <span className="eyebrow">Total spent · {range.label}</span>
             <span className="hero-icon">
               <Wallet size={19} />
             </span>
@@ -501,15 +503,15 @@ function Overview({ user, expenses, month, setMonth, onAdd, onEdit, onDelete }) 
                 {Math.abs(delta).toFixed(1)}%
               </span>
             ) : (
-              <span className="muted">No prior-month comparison</span>
+              <span className="muted">No previous period to compare</span>
             )}
-            {delta !== null && <span>vs. previous month</span>}
+            {delta !== null && <span>vs. previous {range.unit}</span>}
           </div>
           <div className="chart-header">
             <span>Daily spending</span>
-            <span className="small muted">{monthLabel(month)}</span>
+            <span className="small muted">{range.label}</span>
           </div>
-          <SpendingChart expenses={expenses} month={month} />
+          <SpendingChart expenses={items} range={range} />
         </section>
         <BreakdownPanel expenses={items} />
       </div>
@@ -517,7 +519,7 @@ function Overview({ user, expenses, month, setMonth, onAdd, onEdit, onDelete }) 
         <Stat
           label="Transactions"
           value={items.length}
-          detail="Recorded this month"
+          detail={"Recorded this " + range.unit}
           icon={ReceiptText}
         />
         <Stat
@@ -800,15 +802,17 @@ function Categories({ categories, expenses, onAdd, onEdit, onDelete }) {
     </>
   );
 }
-function Insights({ expenses, month, setMonth }) {
-  const items = monthExpenses(expenses, month),
+function Insights({ user, expenses, month, setMonth }) {
+  const financialMonth = offset => period(user?.preferences, offset, today(), "month");
+  const range = financialMonth(month);
+  const items = inPeriod(expenses, range),
     parts = breakdown(items),
     sum = total(items),
     trend = Array.from({ length: 6 }, (_, i) => {
-      let m = shiftMonth(month, i - 5);
-      let cents = total(monthExpenses(expenses, m));
+      const m = financialMonth(month + i - 5);
+      let cents = total(inPeriod(expenses, m));
       return {
-        name: monthLabel(m).split(" ")[0].slice(0, 3),
+        name: monthLabel(m.start.slice(0,7)).split(" ")[0].slice(0, 3),
         amount: cents / 100,
         cents,
       };
@@ -819,13 +823,13 @@ function Insights({ expenses, month, setMonth }) {
         title="Insights"
         subtitle="See the patterns behind your spending."
       >
-        <MonthPicker month={month} setMonth={setMonth} />
+        <MonthPicker range={range} setMonth={setMonth} />
       </PageTitle>
       <div className="mini-stats">
         <Stat
           label="Monthly spending"
           value={money(sum)}
-          detail={monthLabel(month)}
+          detail={range.label}
           icon={Wallet}
         />
         <Stat
@@ -847,7 +851,7 @@ function Insights({ expenses, month, setMonth }) {
         <section className="panel trend-panel">
           <div className="panel-heading">
             <h2>Six-month spending trend</h2>
-            <span className="small muted">Ending {monthLabel(month)}</span>
+            <span className="small muted">Ending {range.label}</span>
           </div>
           <div className="trend-chart">
             <ResponsiveContainer width="100%" height="100%">
@@ -907,7 +911,7 @@ function Insights({ expenses, month, setMonth }) {
       <section className="panel ranking">
         <div className="panel-heading">
           <h2>Category comparison</h2>
-          <span className="muted small">{monthLabel(month)}</span>
+          <span className="muted small">{range.label}</span>
         </div>
         {parts.length ? (
           parts.map((p, i) => (
@@ -1347,12 +1351,28 @@ function Confirm({ title, description, onConfirm, onClose, blocked = false }) {
     </Dialog>
   );
 }
-export default function Workspace({ user, mode, setMode, logout }) {
-  const [theme, setThemeState] = useState(() =>
+export default function Workspace({ user, mode, setMode, logout, updateUser, passwordChanged }) {
+  const [localTheme, setThemeState] = useState(() =>
     read("cashed-theme", "dark") === "light" ? "light" : "dark",
   );
 
-  const [month, setMonth] = useState(today().slice(0, 7));
+  const dirtyRef = useRef(false);
+  const [preview, setPreview] = useState(null);
+  const [systemDark, setSystemDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
+  const appearance = preview || user?.preferences.appearance || localTheme;
+  const theme = appearance === "system" ? (systemDark ? "dark" : "light") : appearance;
+  useEffect(() => {
+    const media = matchMedia("(prefers-color-scheme: dark)");
+    const changed = () => setSystemDark(media.matches);
+    media.addEventListener("change", changed);
+    return () => media.removeEventListener("change", changed);
+  }, []);
+  const [month, setMonth] = useState(0);
+  const [insightMonth, setInsightMonth] = useState(0);
+  useEffect(() => {
+    setMonth(0);
+    setInsightMonth(0);
+  }, [user?.preferences]);
   const [modal, setModal] = useState(null),
     [toast, setToast] = useState(null),
     [mobile, setMobile] = useState(false);
@@ -1473,7 +1493,10 @@ export default function Workspace({ user, mode, setMode, logout }) {
           >
             <Settings size={19} strokeWidth={1.7} /> Settings
           </NavLink>
-          <div className="theme-toggle">
+          {user ? <NavLink className="account-link" to="/settings">
+            <span className="avatar">{initials(user.fullName)}</span>
+            <span>{user.fullName}</span>
+          </NavLink> : <div className="theme-toggle">
             <button
               aria-pressed={theme === "dark"}
               title="Dark theme"
@@ -1488,7 +1511,7 @@ export default function Workspace({ user, mode, setMode, logout }) {
             >
               <Sun size={15} /> Light
             </button>
-          </div>
+          </div>}
           <div className="sidebar-status">
             <span
               className={
@@ -1538,7 +1561,7 @@ export default function Workspace({ user, mode, setMode, logout }) {
               </button>
             )}
             <span className="top-date">
-              {new Date().toLocaleDateString("en-IN", {
+              {user ? formatDate(today(), user.preferences.dateFormat) : new Date().toLocaleDateString("en-IN", {
                 weekday: "short",
                 day: "numeric",
                 month: "short",
@@ -1548,12 +1571,12 @@ export default function Workspace({ user, mode, setMode, logout }) {
               <details className="profile" onBlur={e => {
                 if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
               }} onKeyDown={e => { if (e.key === "Escape") e.currentTarget.open = false; }}>
-                <summary className="avatar" aria-label="Account menu">{user.fullName[0].toUpperCase()}</summary>
+                <summary className="avatar" aria-label="Account menu">{initials(user.fullName)}</summary>
                 <div className="profile-card">
                   <strong>{user.fullName}</strong>
                   <span>{user.email}</span>
                   <button onClick={e => { e.currentTarget.closest("details").open = false; navigate("/settings"); }}>Settings</button>
-                  <button onClick={logout}>Sign out</button>
+                  <button onClick={() => { if (!dirtyRef.current || window.confirm("Discard unsaved changes and sign out?")) logout(); }}>Sign out</button>
                 </div>
               </details>
             ) : <button className="btn secondary" onClick={() => setMode("live")}>Exit demo</button>}
@@ -1595,6 +1618,7 @@ export default function Workspace({ user, mode, setMode, logout }) {
                   />
                 </>
               ) : (
+                <DateStyle.Provider value={user?.preferences.dateFormat || "medium"}>
                 <Routes location={location}>
                   <Route
                     path="/"
@@ -1637,17 +1661,19 @@ export default function Workspace({ user, mode, setMode, logout }) {
                   <Route
                     path="/insights"
                     element={
-                      <Insights
+                      <Insights user={user}
                         expenses={expenses}
-                        month={month}
-                        setMonth={setMonth}
+                        month={insightMonth}
+                        setMonth={setInsightMonth}
                       />
                     }
                   />
                   <Route
                     path="/settings"
                     element={
-                      <SettingsPage
+                      user ? <AccountSettings user={user} updateUser={updateUser} passwordChanged={passwordChanged}
+                        preview={setPreview} dirtyRef={dirtyRef} setMode={setMode}
+                        notify={text => setToast({text,id:Date.now()})} /> : <SettingsPage
                         theme={theme}
                         setTheme={setTheme}
                         mode={mode}
@@ -1658,7 +1684,7 @@ export default function Workspace({ user, mode, setMode, logout }) {
                     }
                   />
                   <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
+                </Routes></DateStyle.Provider>
               )}
             </motion.div>
           </AnimatePresence>

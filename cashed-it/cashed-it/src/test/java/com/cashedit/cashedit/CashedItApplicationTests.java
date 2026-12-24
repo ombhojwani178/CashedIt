@@ -110,12 +110,85 @@ class CashedItApplicationTests {
     }
 
     private void assertDashboard(int expected) throws Exception {
+        var export = request("GET", "users/me/export", "", 200);
+        assertEquals(1, export.get("expenses").size());
+        assertEquals(expected, export.get("expenses").get(0).get("amount").asDouble());
+        assertEquals(1, export.get("categories").size());
+        assertFalse(export.toString().contains("password"));
+        var counts = request("GET", "users/me/statistics", "", 200);
+        assertEquals(1, counts.get("transactions").asInt());
+        assertEquals(1, counts.get("categories").asInt());
         for (String url : new String[]{"expenses", "expenses?startDate=2025-01-01&endDate=2025-01-31"}) {
             var rows = request("GET", url, "", 200);
             assertEquals(1, rows.size());
             assertEquals(expected, rows.get(0).get("amount").asDouble());
         }
     }
+    @Test
+    void profileAndPreferencesPersist() throws Exception {
+        anonymous();
+        token();
+        request("GET", "users/me/export", "", 401);
+        request("GET", "users/me/statistics", "", 401);
+        request("GET", "users/me/preferences", "", 401);
+        request("PATCH", "users/me", "{}", 401);
+        String email = "profile@example.org";
+        signUp(email);
+        String path = "users/me/preferences";
+        assertEquals(1, request("GET", path, "", 200).get("monthStart").asInt());
+        request("PATCH", "users/me", "{\"fullName\":\"  \"}", 400);
+        var profile = request("PATCH", "users/me", """
+                {"fullName":"  New Name ","email":"another@example.org","id":33}
+                """, 200);
+        assertEquals(email, profile.get("email").asString());
+        assertTrue(profile.has("createdAt"));
+        String prefs = """
+                {"appearance":"system","dateFormat":"iso","monthStart":28,"weekStart":"sunday",
+                 "dashboardRange":"week","currency":"INR"}
+                """;
+        request("PUT", path, prefs.replace("28", "29"), 400);
+        request("PUT", path, prefs.replace("INR", "USD"), 400);
+        request("PUT", path, prefs, 200);
+        request("POST", "auth/logout", "", 204);
+        token();
+        var login = request("POST", "auth/login", credentials(email), 200);
+        assertEquals("New Name", login.get("fullName").asString());
+        assertEquals(json.readTree(prefs), request("GET", path, "", 200));
+        signUp("another@example.org");
+        assertEquals(1, request("GET", path, "", 200).get("monthStart").asInt());
+    }
+
+    @Test
+    void passwordChangeRevokesBothSessionsOnlyForOwner() throws Exception {
+        signUp("other@example.org");
+        var other = client;
+        String email = "change@example.org";
+        signUp(email);
+        var first = client;
+        anonymous();
+        token();
+        request("POST", "auth/login", credentials(email), 200);
+        token();
+        String path = "users/me/password";
+        String next = UUID.randomUUID().toString();
+        String body = """
+                {"currentPassword":"%s","newPassword":"%s","confirmPassword":"%s"}
+                """;
+        request("PUT", path, body.formatted(next, password, password), 400);
+        request("PUT", path, body.formatted(password, password, password), 400);
+        request("PUT", path, body.formatted(password, next, password), 400);
+        request("PUT", path, body.formatted(password, "short", "short"), 400);
+        request("PUT", path, body.formatted(password, next, next), 204);
+        request("GET", "auth/me", "", 401);
+        client = first;
+        request("GET", "expenses", "", 401);
+        token();
+        request("POST", "auth/login", credentials(email), 401);
+        request("POST", "auth/login", credentials(email).replace(password, next), 200);
+        client = other;
+        request("GET", "auth/me", "", 200);
+    }
+
     private final JsonMapper json = new JsonMapper();
 
     private JsonNode request(String method, String path, String body, int expected) throws Exception {

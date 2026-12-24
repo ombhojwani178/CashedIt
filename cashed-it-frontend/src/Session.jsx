@@ -146,6 +146,16 @@ export default function Session() {
     navigate("/", { replace: true });
   }
 
+  function updateUser(user) {
+    setState(previous => previous.user?.id === user.id ? { user } : previous);
+  }
+
+  function passwordChanged() {
+    change({ notice: "Password updated. Sign in again on each device." });
+    channel.current?.postMessage("changed");
+    navigate("/login", { replace: true });
+  }
+
   async function logout() {
     change({ loading: true });
     try {
@@ -175,5 +185,5 @@ export default function Session() {
   }
   if (access) return <Navigate to="/" replace />;
   return <Workspace key={state.user?.id ?? "demo"} mode={state.demo ? "demo" : "live"}
-    user={state.user} setMode={setMode} logout={logout} />;
+    user={state.user} updateUser={updateUser} passwordChanged={passwordChanged} setMode={setMode} logout={logout} />;
 }

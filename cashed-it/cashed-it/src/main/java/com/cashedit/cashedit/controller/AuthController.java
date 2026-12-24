@@ -1,6 +1,8 @@
 package com.cashedit.cashedit.controller;
 
 import com.cashedit.cashedit.dto.*;
+import com.cashedit.cashedit.config.AccountPrincipal;
+import com.cashedit.cashedit.service.AccountSessions;
 import com.cashedit.cashedit.mapper.UserMapper;
 import com.cashedit.cashedit.service.UserService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -24,8 +26,11 @@ public class AuthController {
     private final AuthenticationManager manager;
     private final HttpSessionSecurityContextRepository contexts;
 
-    public AuthController(UserService users, AuthenticationManager manager,
+    private final AccountSessions sessions;
+
+    public AuthController(AccountSessions sessions, UserService users, AuthenticationManager manager,
                           HttpSessionSecurityContextRepository contexts) {
+        this.sessions = sessions;
         this.users = users;
         this.manager = manager;
         this.contexts = contexts;
@@ -56,6 +61,7 @@ public class AuthController {
             context.setAuthentication(authentication);
             SecurityContextHolder.setContext(context);
             contexts.saveContext(context, request, response);
+            sessions.track(request.getSession(), (AccountPrincipal) authentication.getPrincipal());
             return me();
         } catch (AuthenticationException ex) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password.");

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 
 public interface CategoryRepository extends Repository<Category, Long> {
+    long countByUserId(Long userId);
     Category save(Category category);
     void delete(Category category);
     List<Category> findByUserId(Long userId);

@@ -24,14 +24,18 @@ export const shiftMonth = (month, delta) => {
   const d = new Date(+month.slice(0, 4), +month.slice(5, 7) - 1 + delta, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 };
-export const formatDate = (date) =>
-  date
-    ? new Date(date + "T00:00:00").toLocaleDateString("en-IN", {
+export const formatDate = (date, format = "medium") => {
+  if (!date) return "—";
+  const [year, month, day] = date.split("-");
+  if (format === "dmy") return [day, month, year].join("/");
+  if (format === "mdy") return [month, day, year].join("/");
+  if (format === "iso") return date;
+  return new Date(date + "T00:00:00").toLocaleDateString("en-IN", {
         day: "numeric",
         month: "short",
         year: "numeric",
-      })
-    : "—";
+      });
+};
 export const total = (expenses) =>
   expenses.reduce((acc, e) => acc + toCents(e.amount), 0);
 export const sortNewest = (expenses) =>
@@ -112,14 +116,20 @@ export function validateExpense(v) {
   if (!v.categoryId) errors.categoryId = "Choose a category.";
   return errors;
 }
-export function csvFor(expenses) {
+function csvRows(rows) {
   const safe = (v) =>
     '"' +
     String(v ?? "")
-      .replace(/^(?:\s*[=+\-@]|[\t\r\n])/, (m) => "'" + m)
+      .replace(/^(?:\s*[=+\-@＝＋－＠]|[\t\r\n])/, (m) => "'" + m)
       .replaceAll('"', '""') +
     '"';
-  return [
+  return rows.map(row => row.map(safe).join(",")).join("\r\n");
+}
+export function categoryCsv(categories) {
+  return csvRows([["ID", "Category"], ...categories.map(c => [c.id, c.name])]);
+}
+export function csvFor(expenses) {
+  return csvRows([
     ["Date", "Title", "Category", "Amount (INR)", "Description"],
     ...expenses.map((e) => [
       e.expenseDate,
@@ -128,7 +138,5 @@ export function csvFor(expenses) {
       (toCents(e.amount) / 100).toFixed(2),
       e.description,
     ]),
-  ]
-    .map((row) => row.map(safe).join(","))
-    .join("\r\n");
+  ]);
 }

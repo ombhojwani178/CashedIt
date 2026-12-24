@@ -162,6 +162,17 @@ const send = (path, method, data) =>
     method,
     body: data === undefined ? undefined : JSON.stringify(data),
   });
+export const account = {
+  rename: fullName => send("/users/me", "PATCH", { fullName }),
+  password: async data => {
+    await send("/users/me/password", "PUT", data);
+    csrf = undefined;
+  },
+  preferences: data => send("/users/me/preferences", "PUT", data),
+  statistics: () => request("/users/me/statistics"),
+  export: () => request("/users/me/export"),
+};
+
 export const auth = {
   me: () => request("/auth/me"),
   login: (data) => send("/auth/login", "POST", data),

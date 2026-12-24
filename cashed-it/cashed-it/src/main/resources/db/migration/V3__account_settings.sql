@@ -1,0 +1,15 @@
+ALTER TABLE users
+    ADD appearance VARCHAR(10) NOT NULL DEFAULT 'dark',
+    ADD date_format VARCHAR(10) NOT NULL DEFAULT 'medium',
+    ADD dashboard_range VARCHAR(10) NOT NULL DEFAULT 'month',
+    ADD week_start VARCHAR(10) NOT NULL DEFAULT 'monday',
+    ADD month_start INT NOT NULL DEFAULT 1,
+    ADD currency VARCHAR(3) NOT NULL DEFAULT 'INR',
+    ADD session_version BIGINT NOT NULL DEFAULT 0,
+    ADD row_version BIGINT NOT NULL DEFAULT 0,
+    ADD CONSTRAINT ck_appearance CHECK (appearance IN ('dark','light','system')),
+    ADD CONSTRAINT ck_date_format CHECK (date_format IN ('medium','dmy','mdy','iso')),
+    ADD CONSTRAINT ck_dashboard_range CHECK (dashboard_range IN ('month','week')),
+    ADD CONSTRAINT ck_week_start CHECK (week_start IN ('monday','sunday')),
+    ADD CONSTRAINT ck_month_start CHECK (month_start BETWEEN 1 AND 28),
+    ADD CONSTRAINT ck_currency CHECK (currency = 'INR');
