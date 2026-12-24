@@ -11,6 +11,6 @@ public interface CategoryRepository extends Repository<Category, Long> {
     void delete(Category category);
     List<Category> findByUserId(Long userId);
     Optional<Category> findByIdAndUserId(Long id, Long userId);
-    boolean existsByNameAndUserId(String name, Long userId);
-    boolean existsByNameAndUserIdAndIdNot(String name, Long userId, Long id);
+    boolean existsByNameAndKindAndUserId(String name, String kind, Long userId);
+    boolean existsByNameAndKindAndUserIdAndIdNot(String name, String kind, Long userId, Long id);
 }

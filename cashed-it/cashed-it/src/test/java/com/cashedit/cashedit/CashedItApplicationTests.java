@@ -21,6 +21,9 @@ import static org.junit.jupiter.api.Assertions.*;
         "spring.datasource.password=",
         "spring.jpa.hibernate.ddl-auto=create-drop",
         "spring.flyway.enabled=false",
+        "cashed.delay=9999999",
+        "spring.jpa.defer-datasource-initialization=true",
+        "spring.sql.init.data-locations=classpath:db/migration/V4__financial_accounts.sql,classpath:db/migration/V6__budget_periods.sql,classpath:db/migration/V7__recurring_rules.sql",
         "spring.jpa.show-sql=false"
 })
 class CashedItApplicationTests {
@@ -91,7 +94,7 @@ class CashedItApplicationTests {
         long id = request("POST", "expenses", body.formatted(category), 201).get("id").asLong();
         var alice = client;
         signUp("bob@example.org");
-        assertEquals(0, request("GET", "categories", "", 200).size());
+        assertEquals(14, request("GET", "categories", "", 200).size());
         assertEquals(0, request("GET", "expenses", "", 200).size());
         for (String method : new String[]{"GET","PUT","DELETE"}) {
             request(method, "categories/" + category, name, 404);
@@ -113,11 +116,11 @@ class CashedItApplicationTests {
         var export = request("GET", "users/me/export", "", 200);
         assertEquals(1, export.get("expenses").size());
         assertEquals(expected, export.get("expenses").get(0).get("amount").asDouble());
-        assertEquals(1, export.get("categories").size());
+        assertEquals(15, export.get("categories").size());
         assertFalse(export.toString().contains("password"));
         var counts = request("GET", "users/me/statistics", "", 200);
         assertEquals(1, counts.get("transactions").asInt());
-        assertEquals(1, counts.get("categories").asInt());
+        assertEquals(15, counts.get("categories").asInt());
         for (String url : new String[]{"expenses", "expenses?startDate=2025-01-01&endDate=2025-01-31"}) {
             var rows = request("GET", url, "", 200);
             assertEquals(1, rows.size());
@@ -205,7 +208,7 @@ class CashedItApplicationTests {
             return null;
         }
         var result = json.readTree(response.body());
-        if (expected == 201 && !path.startsWith("auth/")) {
+        if (expected == 201 && (path.equals("expenses") || path.equals("categories"))) {
             assertEquals("/api/" + path + "/" + result.get("id").asLong(),
                     response.headers().firstValue("Location").orElseThrow());
         }
@@ -260,5 +263,163 @@ class CashedItApplicationTests {
         request("GET", "expenses?startDate=2024-02-02", "", 400);
         request("GET", "expenses?startDate=2024-02-02&endDate=2024-02-01", "", 400);
         request("GET", "expenses?categoryId=1&startDate=2024-02-02", "", 400);
+    }
+
+    private long wallet(String name,String kind,int opening) throws Exception {
+        return request("POST","accounts","""
+            {"name":"%s","kind":"%s","opening":%d,"creditLimit":25000,"billingDay":1,"dueDay":20}
+            """.formatted(name,kind,opening),201).get("id").asLong();
+    }
+
+    private long category(String kind) throws Exception {
+        return request("POST","categories","""
+            {"name":"My category","kind":"%s"}
+            """.formatted(kind),201).get("id").asLong();
+    }
+
+    private String posting(String kind,Long category,long source,Long destination,String amount) {
+        return """
+            {"title":"Trial","kind":"%s","amount":%s,"date":"2025-01-15","categoryId":%s,
+             "accountId":%d,"destinationId":%s,"paymentMethod":"OTHER"}
+            """.formatted(kind,amount,category,source,destination);
+    }
+
+    private void money(JsonNode row,String field,String value) {
+        assertEquals(0,new java.math.BigDecimal(value).compareTo(row.get(field).decimalValue()),field);
+    }
+
+    @Test
+    void ledgerScenario() throws Exception {
+        signUp("ledger@example.org");
+        long bank=wallet("Bank","SAVINGS",10000), cash=wallet("Cash","CASH",2000);
+        long income=category("INCOME"), expense=category("EXPENSE");
+        request("POST","transactions",posting("INCOME",income,bank,null,"5000"),201);
+        request("POST","transactions",posting("EXPENSE",expense,bank,null,"1500"),201);
+        request("POST","transactions",posting("TRANSFER",null,bank,cash,"2000"),201);
+        long card=wallet("Card","CREDIT_CARD",0);
+        request("POST","transactions",posting("EXPENSE",expense,card,null,"1000"),201);
+        request("POST","transactions",posting("TRANSFER",null,bank,card,"500"),201);
+        var accounts=request("GET","accounts","",200);
+        money(accounts.get(0),"balance","11000");
+        money(accounts.get(1),"balance","4000");
+        money(accounts.get(2),"outstanding","500");
+        var totals=request("GET","summary","",200);
+        money(totals,"income","5000");
+        money(totals,"expenses","2500");
+        money(totals,"cashFlow","2500");
+        money(totals,"netWorth","14500");
+        var archive = request("GET","users/me/export","",200);
+        assertEquals(3, archive.get("accounts").size());
+        assertEquals(5, archive.get("transactions").size());
+        assertEquals(2, archive.get("expenses").size());
+        money(totals,"savingsRate","50");
+        for(String endpoint:new String[]{"analytics","reports"}) {
+            var report=request("GET",endpoint+"?start=2025-01-01&end=2025-01-31","",200);
+            assertEquals(totals,report.get("summary"));
+            money(report.get("trend").get(0),"netWorth","14500");
+            money(report.get("trend").get(0),"rate","50");
+            money(report,"averageExpense","1250");
+            money(report,"largestExpense","1500");
+            assertEquals(endpoint.equals("reports")?5:0,report.get("transactions").size());
+        }
+        money(request("GET","analytics?accountId="+card,"",200).get("summary"),"expenses","1000");
+        assertEquals(2,request("GET","categories/totals","",200).size());
+        assertEquals(5,request("GET","transactions?size=2","",200).get("total").asInt());
+        request("POST","transactions",posting("TRANSFER",null,bank,bank,"1"),400);
+        request("DELETE","accounts/"+bank,"",400);
+        var id=request("POST","transactions",posting("EXPENSE",expense,cash,null,"0.10"),201).get("id").asLong();
+        request("PUT","transactions/"+id,posting("EXPENSE",expense,bank,null,"0.29"),200);
+        money(request("GET","summary","",200),"netWorth","14499.71");
+        request("DELETE","transactions/"+id,"",204);
+        money(request("GET","summary","",200),"netWorth","14500");
+        signUp("outsider@example.org");
+        request("GET","transactions/"+id,"",404);
+        assertEquals(0,request("GET","reports","",200).get("transactions").size());
+        request("POST","transactions",posting("TRANSFER",null,wallet("Cash","CASH",10),bank,"1"),404);
+        money(request("GET","summary","",200),"expenses","0");
+    }
+
+    @Test
+    void budgetBoundariesAndHistory() throws Exception {
+        signUp("budget@example.org");
+        long source=wallet("Bank","SAVINGS",10000);
+        long food=category("EXPENSE");
+        String body="""
+            {"name":"Limit","kind":"MONTHLY","amount":100,"starts":"2025-01-01"}
+            """;
+        long id=request("POST","budgets",body,201).get("id").asLong();
+        request("POST","budgets",body,409);
+        request("POST","budgets",body.replace("{","{\"categoryId\":"+food+","),201);
+        request("POST","transactions",posting("EXPENSE",food,source,null,"90"),201);
+        request("POST","transactions",posting("INCOME",category("INCOME"),source,null,"70"),201);
+        var rows=request("GET","budgets?start=2025-01-01&end=2025-01-31","",200);
+        assertEquals(2,rows.size());
+        money(rows.get(0),"spent","90");
+        money(rows.get(0),"remaining","10");
+        assertEquals("Near limit",rows.get(1).get("status").asString());
+        request("PUT","budgets/"+id,body.replace("2025","2090").replace("100","150"),200);
+        money(request("GET","budgets?start=2025-01-01","",200).get(0).get("budget"),"amount","100");
+        assertEquals("2024-12-28",com.cashedit.cashedit.service.BudgetService.month(java.time.LocalDate.of(2025,1,2),28).toString());
+        signUp("budget-other@example.org");
+        request("DELETE","budgets/"+id,"",404);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    com.cashedit.cashedit.config.RecurringScheduler scheduler;
+
+    @Test
+    void catchUpAndDuplicateProtection() throws Exception {
+        signUp("automatic@example.org");
+        long account=wallet("Main","SAVINGS",0), category=category("EXPENSE");
+        String body="""
+            {"title":"Stream","kind":"EXPENSE","accountId":%d,"categoryId":%d,"amount":12.34,
+             "paymentMethod":"UPI","automatic":true,"frequency":"MONTHLY","starts":"2024-01-31","ends":"2024-03-31"}
+            """.formatted(account,category);
+        long id=request("POST","recurring",body,201).get("id").asLong();
+        var parallel=java.util.concurrent.CompletableFuture.runAsync(scheduler::process);
+        scheduler.process();
+        parallel.join();
+        var rows=request("GET","recurring/"+id+"/history","",200);
+        assertEquals(3,rows.size());
+        assertEquals("2024-03-31",rows.get(0).get("scheduledDate").asString());
+        assertEquals("2024-02-29",rows.get(1).get("scheduledDate").asString());
+        assertEquals("2028-02-29",com.cashedit.cashedit.service.RecurringService.occurrence(
+                java.time.LocalDate.of(2024,2,29),"YEARLY",1,4).toString());
+        money(request("GET","summary","",200),"expenses","37.02");
+        request("DELETE","transactions/"+rows.get(0).get("entryId").asLong(),"",204);
+        scheduler.process();
+        money(request("GET","summary","",200),"expenses","24.68");
+        long manual=request("POST","recurring",body.replace("true","false"),201).get("id").asLong();
+        scheduler.process();
+        money(request("GET","summary","",200),"expenses","24.68");
+        request("POST","recurring/"+manual+"/record","",200);
+        money(request("GET","summary","",200),"expenses","37.02");
+        request("POST","recurring/"+manual+"/pause","",200);
+        request("POST","recurring/"+manual+"/record","",400);
+        request("POST","recurring/"+manual+"/resume","",200);
+        request("POST","recurring/"+manual+"/cancel","",200);
+        signUp("manual-other@example.org");
+        request("GET","recurring/"+id+"/history","",404);
+        request("POST","recurring/"+id+"/cancel","",404);
+    }
+
+    @Test
+    void archivingMovesTheDefaultAndRestoringKeepsBalances() throws Exception {
+        signUp("archive@example.org");
+        long bank=wallet("Bank","SAVINGS",100);
+        wallet("Cash","CASH",0);
+        String edit="""
+            {"name":"Bank","kind":"SAVINGS","opening":100,"archived":%s,"preferred":%s}
+            """;
+        request("PUT","accounts/"+bank,edit.formatted(true,false),200);
+        var accounts=request("GET","accounts","",200);
+        assertTrue(accounts.get(0).get("archived").asBoolean());
+        assertTrue(accounts.get(1).get("preferred").asBoolean());
+        money(request("GET","summary","",200),"netWorth","100");
+        var restored=request("PUT","accounts/"+bank,edit.formatted(false,true),200);
+        assertTrue(restored.get("preferred").asBoolean());
+        assertFalse(restored.get("archived").asBoolean());
+        request("DELETE","accounts/"+bank,"",204);
+        assertTrue(request("GET","accounts","",200).get(0).get("preferred").asBoolean());
     }
 }

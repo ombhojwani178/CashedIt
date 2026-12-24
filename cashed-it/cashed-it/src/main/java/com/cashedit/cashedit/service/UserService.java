@@ -25,15 +25,17 @@ public class UserService {
     private final UserRepository users;
     private final PasswordEncoder encoder;
 
+    private final FinanceStore db;
     private final CategoryRepository categories;
     private final ExpenseRepository expenses;
     private final AccountSessions sessions;
 
     public UserService(UserRepository users, PasswordEncoder encoder, CategoryRepository categories,
-                       ExpenseRepository expenses, AccountSessions sessions) {
+                       ExpenseRepository expenses, AccountSessions sessions, FinanceStore db) {
         this.categories = categories;
         this.expenses = expenses;
         this.sessions = sessions;
+        this.db = db;
         this.users = users;
         this.encoder = encoder;
     }
@@ -57,7 +59,16 @@ public class UserService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Email already registered.");
         }
         User user = new User(request.fullName().strip(), email, encoder.encode(request.password()));
-        return UserMapper.toResponse(users.saveAndFlush(user));
+        users.saveAndFlush(user);
+        for (String name : java.util.List.of("Food & Drinks","Transit","Housing","Other"))
+            categories.save(new com.cashedit.cashedit.entity.Category(name,user));
+        for (String name : java.util.List.of("Salary","Internship Stipend","Freelancing","Pocket Money",
+                "Scholarship","Business","Interest","Dividends","Gifts","Other")) {
+            var category = new com.cashedit.cashedit.entity.Category(name,user);
+            category.setKind("INCOME");
+            categories.save(category);
+        }
+        return UserMapper.toResponse(user);
     }
 
     public User current() {
@@ -108,7 +119,7 @@ public class UserService {
     @Transactional(readOnly = true)
     public Statistics statistics() {
         var id = current().getId();
-        return new Statistics(expenses.countByUserId(id), categories.countByUserId(id));
+        return new Statistics(db.count("select count(*) from expenses where user_id=?",id), categories.countByUserId(id));
     }
 
     @Transactional(readOnly = true)

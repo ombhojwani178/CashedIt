@@ -5,6 +5,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 @Entity
+@org.hibernate.annotations.SQLRestriction("kind = 'EXPENSE'")
 @Table(name="expenses")
 
 //Which table in DB
@@ -32,9 +33,23 @@ public class Expense {
     @Column(name="expense_date",nullable = false)
     private LocalDate expenseDate;
 
-    @ManyToOne(fetch = FetchType.LAZY,optional = false)
-    @JoinColumn(name="category_id",nullable = false)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name="category_id")
     private Category category;
+
+    private Long accountId;
+    private Long destinationId;
+    private String kind = "EXPENSE";
+    private String paymentMethod = "OTHER";
+    private java.time.LocalDateTime createdAt;
+    private java.time.LocalDateTime updatedAt;
+    public void setAccountId(Long id) { accountId = id; }
+
+    @PrePersist
+    void created() { createdAt = updatedAt = java.time.LocalDateTime.now(); }
+
+    @PreUpdate
+    void updated() { updatedAt = java.time.LocalDateTime.now(); }
 
     public Expense(){
 

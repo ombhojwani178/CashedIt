@@ -1,5 +1,13 @@
+import Analytics,{ReportButtons} from "./Analytics.jsx";
+import Recurring from "./Recurring.jsx";
+import {Repeat} from "lucide-react";
+import Budgets from "./Budgets.jsx";
+import {Target} from "lucide-react";
+import {Accounts,Transactions,Editor,EntryFields,initialEntry,cleanEntry} from "./Ledger.jsx";
+import {financeApi,example} from "./ledger.js";
+import {Landmark} from "lucide-react";
 import AccountSettings from "./AccountSettings.jsx";
-import { initials, period, periodSeries, inPeriod } from "./account.js";
+import { initials } from "./account.js";
 import React, { useState, useEffect, useRef, useMemo, useId } from "react";
 import {
   NavLink,
@@ -52,34 +60,9 @@ import {
   WifiOff,
   Loader2,
 } from "lucide-react";
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Cell,
-  PieChart,
-  Pie,
-  LineChart,
-  Line,
-} from "recharts";
+
 import { apiFor, resetDemo } from "./api.js";
-import {
-  today,
-  monthLabel,
-  formatMoney,
-  formatDate,
-  total,
-  breakdown,
-  sortNewest,
-  filterExpenses,
-  validateExpense,
-  csvFor,
-  toCents,
-} from "./finance.js";
+import {today,formatDate,formatMoney,toCents} from "./finance.js";
 
 const PALETTE = [
   "var(--chart-1)",
@@ -91,9 +74,12 @@ const PALETTE = [
 ];
 const NAV = [
   ["/", "Overview", LayoutDashboard],
-  ["/expenses", "Expenses", ReceiptText],
+  ["/transactions", "Transactions", ReceiptText],
+  ["/accounts","Accounts",Landmark],
+  ["/budgets","Budgets",Target],
+  ["/recurring","Recurring",Repeat],
   ["/categories", "Categories", Tags],
-  ["/insights", "Insights", ChartNoAxesCombined],
+  ["/analytics", "Analytics", ChartNoAxesCombined],
   ["/settings", "Settings", Settings],
 ];
 const money = formatMoney;
@@ -156,28 +142,6 @@ function IconButton({ icon: Icon, label, ...props }) {
     </button>
   );
 }
-const DateStyle = React.createContext("medium");
-function MonthPicker({ range, setMonth }) {
-  return (
-    <div className="month-picker">
-      <IconButton
-        icon={ChevronLeft}
-        label={"Previous " + range.unit}
-        onClick={() => setMonth(offset => offset - 1)}
-      />
-      <span>
-        <CalendarDays size={14} />
-        {range.label}
-      </span>
-      <IconButton
-        icon={ChevronRight}
-        label={"Next " + range.unit}
-        disabled={range.end > today()}
-        onClick={() => setMonth(offset => offset + 1)}
-      />
-    </div>
-  );
-}
 function PageTitle({ title, subtitle, children }) {
   return (
     <header className="page-heading">
@@ -229,517 +193,6 @@ function Loading() {
     </div>
   );
 }
-function CurrencyTooltip({ active, payload, label, labelPrefix = "Day" }) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="chart-tooltip">
-      <span>
-        {labelPrefix} {label}
-      </span>
-      <strong>
-        {money(payload[0].payload.cents ?? Math.round(payload[0].value * 100))}
-      </strong>
-    </div>
-  );
-}
-function SpendingChart({ expenses, range }) {
-  const data = periodSeries(expenses, range);
-  const has = data.some((x) => x.cents > 0);
-  const peak = data.reduce(
-    (best, v, j) => (v.cents > data[best].cents ? j : best),
-    0,
-  );
-  return (
-    <div
-      className="spending-chart"
-      role="img"
-      aria-label={`Daily spending in ${range.label}. Total ${money(total(expenses))}.`}
-    >
-      {has ? (
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart
-            data={data}
-            margin={{ top: 10, right: 3, bottom: 0, left: 0 }}
-            barCategoryGap="26%"
-          >
-            <CartesianGrid
-              vertical={false}
-              stroke="var(--border)"
-              strokeDasharray="3 5"
-            />
-            <XAxis
-              dataKey="day"
-              axisLine={false}
-              tickLine={false}
-              tick={{ fill: "var(--muted)", fontSize: 10 }}
-              tickFormatter={(d) =>
-                range.unit === "week" || [1, 5, 10, 15, 20, 25, 30].includes(d)
-                  ? String(d).padStart(2, "0")
-                  : ""
-              }
-              interval={0}
-            />
-            <YAxis
-              width={46}
-              tickFormatter={(v) =>
-                "₹" +
-                (v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + "k" : v)
-              }
-              tick={{ fill: "var(--muted)", fontSize: 10 }}
-              axisLine={false}
-              tickLine={false}
-              allowDecimals={false}
-            />
-            <Tooltip
-              content={<CurrencyTooltip />}
-              cursor={{ fill: "var(--hover)" }}
-            />
-            <Bar
-              dataKey="amount"
-              radius={[3, 3, 0, 0]}
-              animationDuration={650}
-              maxBarSize={22}
-            >
-              {data.map((x, i) => (
-                <Cell
-                  key={i}
-                  fill={i === peak ? "var(--accent)" : "var(--bar)"}
-                />
-              ))}
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
-      ) : (
-        <div className="chart-empty">
-          <span>No spending recorded this {range.unit}.</span>
-        </div>
-      )}
-    </div>
-  );
-}
-function BreakdownPanel({ expenses, title = "By category", limit = 5 }) {
-  const parts = breakdown(expenses);
-  const sum = total(expenses);
-  const display =
-    parts.length > limit
-      ? [
-          ...parts.slice(0, limit),
-          {
-            id: "other",
-            name: "Other categories",
-            cents: parts.slice(limit).reduce((n, p) => n + p.cents, 0),
-          },
-        ]
-      : parts;
-  return (
-    <section className="panel breakdown-panel">
-      <div className="panel-heading">
-        <h2>{title}</h2>
-        <span className="muted small">{parts.length} categories</span>
-      </div>
-      {sum > 0 ? (
-        <>
-          <div className="donut-wrap">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={display}
-                  dataKey="cents"
-                  nameKey="name"
-                  innerRadius="72%"
-                  outerRadius="96%"
-                  paddingAngle={3}
-                  cornerRadius={3}
-                  stroke="none"
-                  animationDuration={650}
-                >
-                  {display.map((p, i) => (
-                    <Cell key={p.id} fill={PALETTE[i % 6]} />
-                  ))}
-                </Pie>
-                <Tooltip
-                  formatter={(v) => money(v)}
-                  contentStyle={{
-                    background: "var(--elevated)",
-                    border: "1px solid var(--border)",
-                    color: "var(--text)",
-                    borderRadius: 8,
-                  }}
-                />
-              </PieChart>
-            </ResponsiveContainer>
-            <div className="donut-center">
-              <strong>{parts.length}</strong>
-              <span>categories</span>
-            </div>
-          </div>
-          <div className="breakdown-list">
-            {display.map((p, i) => (
-              <div className="breakdown-row" key={p.id}>
-                <span className="dot" style={{ background: PALETTE[i % 6] }} />
-                <span className="breakdown-name">{p.name}</span>
-                <span className="mono">
-                  {Math.round((p.cents / sum) * 100)}%
-                </span>
-                <strong className="mono">{money(p.cents)}</strong>
-              </div>
-            ))}
-          </div>
-        </>
-      ) : (
-        <Empty
-          title="No spending yet"
-          description="Your category breakdown will appear here."
-        />
-      )}
-    </section>
-  );
-}
-function ExpenseTable({
-  rows,
-  onEdit,
-  onDelete,
-  compact = false,
-  emptyAction,
-}) {
-  const dateStyle = React.useContext(DateStyle);
-  return rows.length ? (
-    <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Expense</th>
-            <th>Category</th>
-            <th>Date</th>
-            <th className="numeric">Amount</th>
-            <th>
-              <span className="sr-only">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((e) => (
-            <tr key={e.id}>
-              <td>
-                <div className="expense-name">
-                  <CategoryIcon
-                    name={e.categoryName}
-                    index={Number(e.categoryId) % 6}
-                  />
-                  <div>
-                    <strong>{e.title}</strong>
-                    {e.description && <span>{e.description}</span>}
-                  </div>
-                </div>
-              </td>
-              <td>
-                <span className="category-tag">{e.categoryName}</span>
-              </td>
-              <td className="date-cell">{formatDate(e.expenseDate, dateStyle)}</td>
-              <td className="numeric amount mono">
-                {money(toCents(e.amount))}
-              </td>
-              <td>
-                <div className="row-actions">
-                  <IconButton
-                    label={"Edit " + e.title}
-                    icon={Edit3}
-                    onClick={() => onEdit(e)}
-                  />
-                  <IconButton
-                    label={"Delete " + e.title}
-                    icon={Trash2}
-                    onClick={() => onDelete(e)}
-                  />
-                </div>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  ) : (
-    <Empty
-      title="No expenses to show"
-      description="Add an expense or adjust your filters."
-      action={emptyAction}
-    />
-  );
-}
-function Overview({ user, expenses, month, setMonth, onAdd, onEdit, onDelete }) {
-  const range = period(user?.preferences, month);
-  const items = inPeriod(expenses, range),
-    sum = total(items),
-    prev = total(inPeriod(expenses, period(user?.preferences, month - 1))),
-    delta = prev ? ((sum - prev) / prev) * 100 : null;
-  const parts = breakdown(items);
-  return (
-    <>
-      <PageTitle title="Overview" subtitle={user ? "Welcome back, " + user.fullName.split(/\s+/)[0] + "." : "Your spending, in perspective."}>
-        <MonthPicker range={range} setMonth={setMonth} />
-        <Button icon={Plus} onClick={onAdd}>
-          Add expense
-        </Button>
-      </PageTitle>
-      <div className="overview-grid">
-        <section className="panel hero-panel">
-          <div className="panel-heading">
-            <span className="eyebrow">Total spent · {range.label}</span>
-            <span className="hero-icon">
-              <Wallet size={19} />
-            </span>
-          </div>
-          <div className="hero-number">{money(sum)}</div>
-          <div className="comparison">
-            {delta !== null ? (
-              <span
-                className={"delta " + (delta > 0 ? "increased" : "decreased")}
-              >
-                {delta > 0 ? (
-                  <ArrowUpRight size={14} />
-                ) : (
-                  <ArrowDownRight size={14} />
-                )}{" "}
-                {Math.abs(delta).toFixed(1)}%
-              </span>
-            ) : (
-              <span className="muted">No previous period to compare</span>
-            )}
-            {delta !== null && <span>vs. previous {range.unit}</span>}
-          </div>
-          <div className="chart-header">
-            <span>Daily spending</span>
-            <span className="small muted">{range.label}</span>
-          </div>
-          <SpendingChart expenses={items} range={range} />
-        </section>
-        <BreakdownPanel expenses={items} />
-      </div>
-      <div className="mini-stats">
-        <Stat
-          label="Transactions"
-          value={items.length}
-          detail={"Recorded this " + range.unit}
-          icon={ReceiptText}
-        />
-        <Stat
-          label="Average expense"
-          value={money(items.length ? Math.round(sum / items.length) : 0)}
-          detail="Per transaction"
-          icon={ChartNoAxesCombined}
-        />
-        <Stat
-          label="Top category"
-          value={parts[0]?.name || "—"}
-          detail={parts[0] ? money(parts[0].cents) : "No spending yet"}
-          icon={Tags}
-        />
-      </div>
-      <section className="panel recent-panel">
-        <div className="panel-heading">
-          <h2>Recent expenses</h2>
-          <NavLink className="text-link" to="/expenses">
-            View all <ArrowRight size={15} />
-          </NavLink>
-        </div>
-        <ExpenseTable
-          rows={sortNewest(expenses).slice(0, 5)}
-          onEdit={onEdit}
-          onDelete={onDelete}
-          emptyAction={
-            <Button icon={Plus} onClick={onAdd}>
-              Add your first expense
-            </Button>
-          }
-        />
-      </section>
-    </>
-  );
-}
-function Stat({ label, value, detail, icon: Icon }) {
-  return (
-    <section className="panel stat">
-      <div>
-        <span className="muted small">{label}</span>
-        <strong>{value}</strong>
-        <span className="muted tiny">{detail}</span>
-      </div>
-      <Icon size={20} strokeWidth={1.5} />
-    </section>
-  );
-}
-function Expenses({ expenses, categories, onAdd, onEdit, onDelete }) {
-  const [filters, setFilters] = useState({
-    search: "",
-    category: "",
-    start: "",
-    end: "",
-    sort: "newest",
-  });
-  const [page, setPage] = useState(1);
-  const change = (k, v) => {
-    setFilters((f) => ({ ...f, [k]: v }));
-    setPage(1);
-  };
-  const bad = filters.start && filters.end && filters.start > filters.end;
-  const filtered = bad ? [] : filterExpenses(expenses, filters);
-  const pages = Math.max(1, Math.ceil(filtered.length / 12));
-  const current = Math.min(page, pages);
-  const exportData = () => {
-    const url = URL.createObjectURL(
-      new Blob(["\ufeff", csvFor(filtered)], {
-        type: "text/csv;charset=utf-8",
-      }),
-    );
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "cashed-it-expenses.csv";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-  return (
-    <>
-      <PageTitle
-        title="Expenses"
-        subtitle="A detailed ledger of every transaction."
-      >
-        <Button
-          kind="secondary"
-          icon={Download}
-          disabled={!filtered.length}
-          onClick={exportData}
-        >
-          Export CSV
-        </Button>
-        <Button icon={Plus} onClick={onAdd}>
-          Add expense
-        </Button>
-      </PageTitle>
-      <div className="mini-stats two">
-        <Stat
-          label="Matching expenses"
-          value={filtered.length}
-          detail="Based on your filters"
-          icon={ReceiptText}
-        />
-        <Stat
-          label="Total spending"
-          value={money(total(filtered))}
-          detail="Based on your filters"
-          icon={Wallet}
-        />
-      </div>
-      <section className="panel">
-        <div className="filters">
-          <div className="search-field">
-            <Search size={17} />
-            <input
-              aria-label="Search expenses"
-              placeholder="Search expenses…"
-              value={filters.search}
-              onChange={(e) => change("search", e.target.value)}
-            />
-          </div>
-          <select
-            aria-label="Category filter"
-            value={filters.category}
-            onChange={(e) => change("category", e.target.value)}
-          >
-            <option value="">All categories</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Sort expenses"
-            value={filters.sort}
-            onChange={(e) => change("sort", e.target.value)}
-          >
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-            <option value="highest">Highest amount</option>
-            <option value="lowest">Lowest amount</option>
-          </select>
-          <div className="date-filter">
-            <label>
-              From
-              <input
-                aria-label="Start date"
-                type="date"
-                value={filters.start}
-                onChange={(e) => change("start", e.target.value)}
-              />
-            </label>
-            <label>
-              To
-              <input
-                aria-label="End date"
-                type="date"
-                value={filters.end}
-                onChange={(e) => change("end", e.target.value)}
-              />
-            </label>
-            <button
-              className="text-link"
-              onClick={() => {
-                setFilters({
-                  search: "",
-                  category: "",
-                  start: "",
-                  end: "",
-                  sort: "newest",
-                });
-                setPage(1);
-              }}
-            >
-              Clear filters
-            </button>
-          </div>
-        </div>
-        {bad && (
-          <p className="error-text padded">
-            Start date must be on or before end date.
-          </p>
-        )}
-        <ExpenseTable
-          rows={filtered.slice((current - 1) * 12, current * 12)}
-          onEdit={onEdit}
-          onDelete={onDelete}
-        />
-        <div className="pagination">
-          <span>
-            {filtered.length
-              ? (current - 1) * 12 +
-                1 +
-                "–" +
-                Math.min(current * 12, filtered.length)
-              : 0}{" "}
-            of {filtered.length} expenses
-          </span>
-          <div>
-            <IconButton
-              icon={ChevronLeft}
-              label="Previous page"
-              disabled={current === 1}
-              onClick={() => setPage(current - 1)}
-            />
-            <span>
-              {current} / {pages}
-            </span>
-            <IconButton
-              icon={ChevronRight}
-              label="Next page"
-              disabled={current === pages}
-              onClick={() => setPage(current + 1)}
-            />
-          </div>
-        </div>
-      </section>
-    </>
-  );
-}
 function Categories({ categories, expenses, onAdd, onEdit, onDelete }) {
   return (
     <>
@@ -754,9 +207,7 @@ function Categories({ categories, expenses, onAdd, onEdit, onDelete }) {
       {categories.length ? (
         <div className="category-grid">
           {categories.map((c, i) => {
-            const list = expenses.filter(
-              (e) => String(e.categoryId) === String(c.id),
-            );
+            const stats = expenses.find(e=>e.categoryId===c.id);
             return (
               <section className="panel category-card" key={c.id}>
                 <div className="panel-heading">
@@ -774,13 +225,13 @@ function Categories({ categories, expenses, onAdd, onEdit, onDelete }) {
                     />
                   </div>
                 </div>
-                <h2>{c.name}</h2>
+                <h2>{c.name}</h2><small>{c.kind||"EXPENSE"}</small>
                 <span className="muted small">
-                  {list.length} {list.length === 1 ? "expense" : "expenses"}
+                  {stats?.quantity||0} transactions
                 </span>
                 <div className="category-total">
-                  <span className="muted tiny">All-time spending</span>
-                  <strong className="mono">{money(total(list))}</strong>
+                  <span className="muted tiny">All-time total</span>
+                  <strong className="mono">{money(toCents(stats?.amount||0))}</strong>
                 </div>
               </section>
             );
@@ -799,145 +250,6 @@ function Categories({ categories, expenses, onAdd, onEdit, onDelete }) {
           />
         </section>
       )}
-    </>
-  );
-}
-function Insights({ user, expenses, month, setMonth }) {
-  const financialMonth = offset => period(user?.preferences, offset, today(), "month");
-  const range = financialMonth(month);
-  const items = inPeriod(expenses, range),
-    parts = breakdown(items),
-    sum = total(items),
-    trend = Array.from({ length: 6 }, (_, i) => {
-      const m = financialMonth(month + i - 5);
-      let cents = total(inPeriod(expenses, m));
-      return {
-        name: monthLabel(m.start.slice(0,7)).split(" ")[0].slice(0, 3),
-        amount: cents / 100,
-        cents,
-      };
-    });
-  return (
-    <>
-      <PageTitle
-        title="Insights"
-        subtitle="See the patterns behind your spending."
-      >
-        <MonthPicker range={range} setMonth={setMonth} />
-      </PageTitle>
-      <div className="mini-stats">
-        <Stat
-          label="Monthly spending"
-          value={money(sum)}
-          detail={range.label}
-          icon={Wallet}
-        />
-        <Stat
-          label="Largest expense"
-          value={money(
-            items.length ? Math.max(...items.map((e) => toCents(e.amount))) : 0,
-          )}
-          detail="This month"
-          icon={ArrowUpRight}
-        />
-        <Stat
-          label="Active categories"
-          value={parts.length}
-          detail="With spending this month"
-          icon={Tags}
-        />
-      </div>
-      <div className="overview-grid insights-grid">
-        <section className="panel trend-panel">
-          <div className="panel-heading">
-            <h2>Six-month spending trend</h2>
-            <span className="small muted">Ending {range.label}</span>
-          </div>
-          <div className="trend-chart">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart
-                data={trend}
-                margin={{ top: 16, right: 12, bottom: 0, left: 0 }}
-              >
-                <CartesianGrid
-                  stroke="var(--border)"
-                  strokeDasharray="3 5"
-                  vertical={false}
-                />
-                <XAxis
-                  dataKey="name"
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fill: "var(--muted)", fontSize: 11 }}
-                />
-                <YAxis
-                  width={70}
-                  tickFormatter={(v) =>
-                    "₹" + (v >= 1000 ? (v / 1000).toFixed(1) + "k" : v)
-                  }
-                  tick={{ fill: "var(--muted)", fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip content={<CurrencyTooltip labelPrefix="" />} />
-                <Line
-                  dataKey="amount"
-                  type="monotone"
-                  stroke="var(--accent)"
-                  strokeWidth={2.5}
-                  dot={{
-                    r: 4,
-                    fill: "var(--accent)",
-                    stroke: "var(--surface)",
-                    strokeWidth: 2,
-                  }}
-                  activeDot={{ r: 6 }}
-                  animationDuration={700}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="trend-values">
-            {trend.map((t) => (
-              <div key={t.name}>
-                <span>{t.name}</span>
-                <strong>{money(t.cents)}</strong>
-              </div>
-            ))}
-          </div>
-        </section>
-        <BreakdownPanel expenses={items} />
-      </div>
-      <section className="panel ranking">
-        <div className="panel-heading">
-          <h2>Category comparison</h2>
-          <span className="muted small">{range.label}</span>
-        </div>
-        {parts.length ? (
-          parts.map((p, i) => (
-            <div className="ranking-row" key={p.id}>
-              <CategoryIcon name={p.name} index={i} />
-              <div>
-                <strong>{p.name}</strong>
-                <div className="progress-track">
-                  <div
-                    style={{
-                      width: (p.cents / sum) * 100 + "%",
-                      background: PALETTE[i % 6],
-                    }}
-                  />
-                </div>
-              </div>
-              <span className="mono">{money(p.cents)}</span>
-            </div>
-          ))
-        ) : (
-          <Empty
-            title="No category data"
-            description="Record expenses to see spending comparisons."
-          />
-        )}
-      </section>
     </>
   );
 }
@@ -1016,7 +328,7 @@ function SettingsPage({ theme, setTheme, mode, setMode, onReset, status }) {
         <h2>About your workspace</h2>
         <p>
           Currency: Indian rupee (INR). Financial summaries use recorded
-          expenses only. Live data belongs to your signed-in account.
+          transactions. Live data belongs to your signed-in account.
           Demo records stay in this browser.
         </p>
         <div className="settings-meta">
@@ -1111,143 +423,8 @@ function Field({ label, error, children, optional = false }) {
     </div>
   );
 }
-function ExpenseForm({ item, categories, onClose, onSave, onCreateCategory }) {
-  const [form, setForm] = useState({
-    title: item?.title || "",
-    amount: item ? String(item.amount) : "",
-    description: item?.description || "",
-    expenseDate: item?.expenseDate || today(),
-    categoryId: item ? String(item.categoryId) : "",
-  });
-  const [errors, setErrors] = useState({});
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const change = (k, v) => {
-    setForm((f) => ({ ...f, [k]: v }));
-    setErrors((e) => ({ ...e, [k]: undefined }));
-    setError("");
-  };
-  async function submit(e) {
-    e.preventDefault();
-    const errs = validateExpense(form);
-    if (Object.keys(errs).length) {
-      setErrors(errs);
-      return;
-    }
-    setBusy(true);
-    try {
-      await onSave({
-        ...form,
-        title: form.title.trim(),
-        description: form.description || null,
-        amount: Number(form.amount),
-        categoryId: Number(form.categoryId),
-      });
-      onClose();
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Dialog
-      title={item ? "Edit expense" : "New expense"}
-      onClose={onClose}
-      busy={busy}
-    >
-      <form onSubmit={submit} noValidate>
-        <Field label="Expense title" error={errors.title}>
-          <input
-            autoFocus
-            value={form.title}
-            onChange={(e) => change("title", e.target.value)}
-            placeholder="e.g. Lunch at college"
-            maxLength={100}
-          />
-        </Field>
-        <Field label="Amount" error={errors.amount}>
-          <div className="amount-input">
-            <span>₹</span>
-            <input
-              value={form.amount}
-              inputMode="decimal"
-              onChange={(e) => change("amount", e.target.value)}
-              placeholder="0.00"
-            />
-          </div>
-        </Field>
-        <div className="form-grid">
-          <Field label="Date" error={errors.expenseDate}>
-            <input
-              type="date"
-              max={today()}
-              value={form.expenseDate}
-              onChange={(e) => change("expenseDate", e.target.value)}
-            />
-          </Field>
-          <Field label="Category" error={errors.categoryId}>
-            <select
-              value={form.categoryId}
-              onChange={(e) => change("categoryId", e.target.value)}
-            >
-              <option value="">Select category</option>
-              {categories.map((c) => (
-                <option value={c.id} key={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-        {!categories.length && (
-          <div className="form-note">
-            You need a category before adding an expense.{" "}
-            <button
-              type="button"
-              className="text-link"
-              onClick={onCreateCategory}
-            >
-              Create one
-            </button>
-          </div>
-        )}
-        <Field label="Description" optional error={errors.description}>
-          <textarea
-            rows={3}
-            value={form.description}
-            onChange={(e) => change("description", e.target.value)}
-            maxLength={500}
-            placeholder="What was this for?"
-          />
-        </Field>
-        {error && (
-          <div className="inline-error" role="alert">
-            {error}
-          </div>
-        )}
-        <div className="dialog-actions">
-          <Button
-            type="button"
-            kind="secondary"
-            onClick={onClose}
-            disabled={busy}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            disabled={busy || !categories.length}
-            icon={busy ? Loader2 : null}
-          >
-            {busy ? "Saving…" : item ? "Save changes" : "Add expense"}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
 function CategoryForm({ item, categories, onClose, onSave }) {
+  const [kind,setKind]=useState(item?.kind||"EXPENSE");
   const [name, setName] = useState(item?.name || "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1260,7 +437,7 @@ function CategoryForm({ item, categories, onClose, onSave }) {
     if (
       categories.some(
         (c) =>
-          c.id !== item?.id &&
+          (c.kind || "EXPENSE")===kind && c.id !== item?.id &&
           c.name.toLowerCase() === name.trim().toLowerCase(),
       )
     ) {
@@ -1269,7 +446,7 @@ function CategoryForm({ item, categories, onClose, onSave }) {
     }
     setBusy(true);
     try {
-      await onSave({ name: name.trim() });
+      await onSave({ name: name.trim(),kind });
       onClose();
     } catch (e) {
       setError(e.message);
@@ -1284,6 +461,8 @@ function CategoryForm({ item, categories, onClose, onSave }) {
       busy={busy}
     >
       <form onSubmit={submit} noValidate>
+        <label className="field">Category type<select value={kind} disabled={!!item} onChange={e=>setKind(e.target.value)}><option value="EXPENSE">Expense</option><option value="INCOME">Income</option></select></label>
+        {kind==="INCOME"&&!item&&<p className="muted small">Suggestions · Salary, Internship Stipend, Freelancing, Pocket Money, Scholarship, Business, Interest, Dividends, Gifts, Other</p>}
         <Field label="Category name" error={error}>
           <input
             autoFocus
@@ -1367,12 +546,6 @@ export default function Workspace({ user, mode, setMode, logout, updateUser, pas
     media.addEventListener("change", changed);
     return () => media.removeEventListener("change", changed);
   }, []);
-  const [month, setMonth] = useState(0);
-  const [insightMonth, setInsightMonth] = useState(0);
-  useEffect(() => {
-    setMonth(0);
-    setInsightMonth(0);
-  }, [user?.preferences]);
   const [modal, setModal] = useState(null),
     [toast, setToast] = useState(null),
     [mobile, setMobile] = useState(false);
@@ -1381,20 +554,23 @@ export default function Workspace({ user, mode, setMode, logout, updateUser, pas
     client = useQueryClient();
   const scope = [mode, user?.id ?? "demo"];
   const api = useMemo(() => apiFor(mode), [mode]);
+  const finance=useMemo(()=>financeApi(mode),[mode]);
+  const wallets=useQuery({queryKey:[...scope,"accounts"],queryFn:()=>finance.get("accounts")});
+  const accounts=wallets.data||[];
   const cats = useQuery({
       queryKey: [...scope, "categories"],
-      queryFn: api.categories,
+      queryFn: mode==="demo"?()=>example().categories:api.categories,
       refetchOnWindowFocus: mode === "live",
     }),
     ex = useQuery({
-      queryKey: [...scope, "expenses"],
-      queryFn: api.expenses,
+      queryKey: [...scope, "categoryTotals"],
+      queryFn: ()=>finance.get("categories/totals"),
       refetchOnWindowFocus: mode === "live",
     });
   const categories = cats.data || [],
     expenses = ex.data || [];
-  const error = cats.error || ex.error,
-    loading = cats.isPending || ex.isPending;
+  const error = cats.error || ex.error || wallets.error,
+    loading = cats.isPending || ex.isPending || wallets.isPending;
   const status = loading
     ? "Connecting…"
     : error
@@ -1432,9 +608,9 @@ export default function Workspace({ user, mode, setMode, logout, updateUser, pas
     }
     setToast({ text: msg, id: Date.now() });
   };
-  const onAdd = () => setModal({ type: "expense" }),
-    onEdit = (item) => setModal({ type: "expense", item }),
-    onDelete = (item) => setModal({ type: "deleteExpense", item });
+  const editEntry=item=>setModal({type:"entry",item});
+  const shared={accounts,categories,api:finance,scope,prefs:user?.preferences,save,edit:editEntry};
+  const onAdd = () => accounts.some(a=>!a.archived)?editEntry(null):navigate("/accounts");
   const onCategoryAdd = () => setModal({ type: "category" }),
     onCategoryEdit = (item) => setModal({ type: "category", item }),
     onCategoryDelete = (item) => setModal({ type: "deleteCategory", item });
@@ -1469,7 +645,7 @@ export default function Workspace({ user, mode, setMode, logout, updateUser, pas
         <div className="sidebar-nav">
           <span className="nav-caption">Workspace</span>
           <nav aria-label="Main navigation">
-            {NAV.slice(0, 4).map(([to, label, Icon]) => (
+            {NAV.slice(0,-1).map(([to, label, Icon]) => (
               <NavLink
                 key={to}
                 end={to === "/"}
@@ -1552,6 +728,7 @@ export default function Workspace({ user, mode, setMode, logout, updateUser, pas
             </span>
           </div>
           <div className="top-actions">
+            <button className="btn primary global-add" onClick={onAdd} aria-label="Add transaction"><Plus size={16}/><span>Add transaction</span></button>
             {mode === "demo" && (
               <button
                 className="demo-badge"
@@ -1618,34 +795,20 @@ export default function Workspace({ user, mode, setMode, logout, updateUser, pas
                   />
                 </>
               ) : (
-                <DateStyle.Provider value={user?.preferences.dateFormat || "medium"}>
+
                 <Routes location={location}>
                   <Route
                     path="/"
                     element={
-                      <Overview
-                        user={user}
-                        expenses={expenses}
-                        month={month}
-                        setMonth={setMonth}
-                        onAdd={onAdd}
-                        onEdit={onEdit}
-                        onDelete={onDelete}
-                      />
+                      <Analytics shared={shared} user={user} overview/>
                     }
                   />
-                  <Route
-                    path="/expenses"
-                    element={
-                      <Expenses
-                        expenses={expenses}
-                        categories={categories}
-                        onAdd={onAdd}
-                        onEdit={onEdit}
-                        onDelete={onDelete}
-                      />
-                    }
-                  />
+                  <Route path="/insights" element={<Navigate to="/analytics" replace/>}/>
+                  <Route path="/expenses" element={<Navigate to="/transactions" replace/>}/>
+                  <Route path="/budgets" element={<Budgets {...shared}/>}/>
+                  <Route path="/recurring" element={<Recurring {...shared}/>}/>
+                  <Route path="/accounts" element={<Accounts {...shared}/>}/>
+                  <Route path="/transactions" element={<Transactions {...shared} Reports={ReportButtons}/>}/>
                   <Route
                     path="/categories"
                     element={
@@ -1659,13 +822,9 @@ export default function Workspace({ user, mode, setMode, logout, updateUser, pas
                     }
                   />
                   <Route
-                    path="/insights"
+                    path="/analytics"
                     element={
-                      <Insights user={user}
-                        expenses={expenses}
-                        month={insightMonth}
-                        setMonth={setInsightMonth}
-                      />
+                      <Analytics shared={shared} user={user}/>
                     }
                   />
                   <Route
@@ -1684,7 +843,7 @@ export default function Workspace({ user, mode, setMode, logout, updateUser, pas
                     }
                   />
                   <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes></DateStyle.Provider>
+                </Routes>
               )}
             </motion.div>
           </AnimatePresence>
@@ -1694,24 +853,10 @@ export default function Workspace({ user, mode, setMode, logout, updateUser, pas
           <span>Personal expense tracker · INR</span>
         </footer>
       </div>
-      {modal?.type === "expense" && (
-        <ExpenseForm
-          key={modal.item?.id || "new"}
-          item={modal.item}
-          categories={categories}
-          onClose={close}
-          onCreateCategory={onCategoryAdd}
-          onSave={(data) =>
-            save(
-              () =>
-                modal.item
-                  ? api.updateExpense(modal.item.id, data)
-                  : api.createExpense(data),
-              modal.item ? "Expense updated." : "Expense added.",
-            )
-          }
-        />
-      )}
+      {modal?.type==="entry"&&<Editor title={modal.item?"Edit transaction":"Add transaction"} close={close}
+        initial={modal.item||initialEntry(accounts)} onSave={r=>save(()=>finance.write("transactions",r.id,cleanEntry(r)),"Transaction saved.")}>
+        {form=><EntryFields {...{form,accounts,categories}}/>}
+      </Editor>}
       {modal?.type === "category" && (
         <CategoryForm
           key={modal.item?.id || "new"}
@@ -1726,16 +871,6 @@ export default function Workspace({ user, mode, setMode, logout, updateUser, pas
                   : api.createCategory(data),
               modal.item ? "Category updated." : "Category created.",
             )
-          }
-        />
-      )}
-      {modal?.type === "deleteExpense" && (
-        <Confirm
-          title="Delete expense?"
-          description={`“${modal.item.title}” will be permanently removed from this workspace.`}
-          onClose={close}
-          onConfirm={() =>
-            save(() => api.deleteExpense(modal.item.id), "Expense deleted.")
           }
         />
       )}

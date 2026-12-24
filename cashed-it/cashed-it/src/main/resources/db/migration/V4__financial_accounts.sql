@@ -1,0 +1,21 @@
+CREATE TABLE financial_accounts (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ user_id BIGINT NOT NULL,
+ name VARCHAR(70) NOT NULL,
+ kind VARCHAR(20) NOT NULL,
+ opening DECIMAL(16,2) NOT NULL,
+ description VARCHAR(300),
+ colour VARCHAR(7) NOT NULL,
+ icon VARCHAR(20) NOT NULL,
+ archived BOOLEAN NOT NULL DEFAULT FALSE,
+ preferred BOOLEAN DEFAULT NULL,
+ credit_limit DECIMAL(16,2),
+ billing_day INT,
+ due_day INT,
+ created_at TIMESTAMP(6) DEFAULT CURRENT_TIMESTAMP(6) NOT NULL,
+ UNIQUE (id,user_id), UNIQUE(user_id,name), UNIQUE(user_id,preferred),
+ FOREIGN KEY(user_id) REFERENCES users(id),
+ CHECK (kind IN ('SAVINGS','CURRENT','CASH','CREDIT_CARD','WALLET','OTHER')),
+ CHECK (preferred IS NULL OR (preferred=TRUE AND archived=FALSE)),
+ CHECK (kind <> 'CREDIT_CARD' OR (credit_limit > 0 AND billing_day BETWEEN 1 AND 31 AND due_day BETWEEN 1 AND 31))
+);

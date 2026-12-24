@@ -32,7 +32,7 @@ public class CategoryService {
         String name = request.name().trim();
 
         var owner = users.current();
-        if (categoryRepository.existsByNameAndUserId(name, owner.getId())) {
+        if (categoryRepository.existsByNameAndKindAndUserId(name, java.util.Objects.requireNonNullElse(request.kind(), "EXPENSE"), owner.getId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Category already exists");
         }
 
@@ -69,7 +69,7 @@ public class CategoryService {
 
         String name = request.name().trim();
 
-        if (categoryRepository.existsByNameAndUserIdAndIdNot(name, category.getUser().getId(), id)) {
+        if (categoryRepository.existsByNameAndKindAndUserIdAndIdNot(name, category.getKind(), category.getUser().getId(), id)) {
 
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Category already exists");
         }

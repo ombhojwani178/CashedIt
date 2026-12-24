@@ -73,14 +73,14 @@ function seed() {
     nextExpense: expenses.length + 1,
   };
 }
-function load() {
+export function load() {
   try {
     const x = JSON.parse(localStorage.getItem(key));
     if (x && Array.isArray(x.categories) && Array.isArray(x.expenses)) return x;
   } catch {}
   return seed();
 }
-function persist(x) {
+export function persist(x) {
   localStorage.setItem(key, JSON.stringify(x));
 }
 export function resetDemo() {
@@ -97,7 +97,7 @@ export async function loadCsrf() {
   csrf = (await request("/auth/csrf")).token;
 }
 
-async function request(path, options = {}) {
+export async function request(path, options = {}) {
   if (options.method && !csrf) await loadCsrf();
   let res;
   try {
@@ -157,7 +157,7 @@ async function request(path, options = {}) {
     );
   }
 }
-const send = (path, method, data) =>
+export const send = (path, method, data) =>
   request(path, {
     method,
     body: data === undefined ? undefined : JSON.stringify(data),
@@ -195,20 +195,20 @@ export function apiFor(mode) {
   return {
     categories: async () => load().categories,
     expenses: async () => sortNewest(load().expenses),
-    createCategory: async ({ name }) => {
+    createCategory: async ({ name, kind = "EXPENSE" }) => {
       let x = load();
-      if (x.categories.some((c) => c.name.toLowerCase() === name.toLowerCase()))
+      if (x.categories.some((c) => (c.kind || "EXPENSE") === kind && c.name.toLowerCase() === name.toLowerCase()))
         throw new ApiError("Category name already exists.", 409);
-      const c = { id: x.nextCategory++, name };
+      const c = { id: x.nextCategory++, name, kind };
       x.categories.push(c);
       persist(x);
       return c;
     },
-    updateCategory: async (id, { name }) => {
+    updateCategory: async (id, { name, kind = "EXPENSE" }) => {
       let x = load();
       if (
         x.categories.some(
-          (c) => c.id !== id && c.name.toLowerCase() === name.toLowerCase(),
+          (c) => c.id !== id && (c.kind || "EXPENSE") === kind && c.name.toLowerCase() === name.toLowerCase(),
         )
       )
         throw new ApiError("Category name already exists.", 409);

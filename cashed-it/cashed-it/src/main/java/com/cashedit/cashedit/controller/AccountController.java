@@ -3,6 +3,7 @@ package com.cashedit.cashedit.controller;
 import com.cashedit.cashedit.dto.*;
 import com.cashedit.cashedit.entity.Preferences;
 import com.cashedit.cashedit.service.UserService;
+import com.cashedit.cashedit.service.AnalyticsService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -12,7 +13,12 @@ import org.springframework.web.bind.annotation.*;
 public class AccountController {
     private final UserService users;
 
-    public AccountController(UserService users) { this.users = users; }
+    private final AnalyticsService analytics;
+
+    public AccountController(UserService users, AnalyticsService analytics) {
+        this.users = users;
+        this.analytics = analytics;
+    }
 
     @PatchMapping
     public UserResponse update(@Valid @RequestBody ProfileRequest request) {
@@ -37,5 +43,5 @@ public class AccountController {
     public UserService.Statistics statistics() { return users.statistics(); }
 
     @GetMapping("/export")
-    public FinancialExport export() { return users.export(); }
+    public AnalyticsService.Archive export() { return analytics.archive(); }
 }

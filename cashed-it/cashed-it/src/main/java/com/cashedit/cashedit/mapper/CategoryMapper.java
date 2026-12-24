@@ -15,16 +15,18 @@ public final class CategoryMapper {
 
         return new CategoryResponse(
                 category.getId(),
-                category.getName()
+                category.getName(), category.getKind()
         );
     }
 
     public static Category toEntity(
             CategoryRequest request, User user) {
 
-        return new Category(
+        Category category = new Category(
                 request.name().trim(), user
         );
+        if (request.kind()!=null) category.setKind(request.kind());
+        return category;
     }
 
     public static void updateEntity(

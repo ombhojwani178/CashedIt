@@ -19,16 +19,18 @@ import org.springframework.web.server.ResponseStatusException;
 @Transactional(readOnly = true)
 public class ExpenseService {
 
+    private final LedgerService ledger;
     private final UserService users;
     private final ExpenseRepository expenseRepository;
     private final CategoryRepository categoryRepository;
 
-    public ExpenseService(UserService users,
+    public ExpenseService(UserService users, LedgerService ledger,
             ExpenseRepository expenseRepository,
             CategoryRepository categoryRepository) {
 
         this.expenseRepository = expenseRepository;
         this.users = users;
+        this.ledger = ledger;
         this.categoryRepository = categoryRepository;
     }
 
@@ -44,6 +46,7 @@ public class ExpenseService {
         Expense expense =
                 ExpenseMapper.toEntity(request, category);
 
+        expense.setAccountId(ledger.defaultAccount(category.getUser().getId()));
         Expense savedExpense =
                 expenseRepository.save(expense);
 
@@ -152,7 +155,7 @@ public class ExpenseService {
 
     private Category findCategory(Long categoryId) {
 
-        return categoryRepository.findByIdAndUserId(categoryId, users.current().getId())
+        return categoryRepository.findByIdAndUserId(categoryId, users.current().getId()).filter(c -> c.getKind().equals("EXPENSE"))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Category not found with ID: " + categoryId));
     }

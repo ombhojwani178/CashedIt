@@ -116,7 +116,7 @@ export function validateExpense(v) {
   if (!v.categoryId) errors.categoryId = "Choose a category.";
   return errors;
 }
-function csvRows(rows) {
+export function csvRows(rows) {
   const safe = (v) =>
     '"' +
     String(v ?? "")
