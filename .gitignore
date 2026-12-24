@@ -1,0 +1,16 @@
+.idea/
+*.iml
+out/
+target/
+node_modules/
+dist/
+cashed-local.properties
+.env*
+!.env.example
+*.log
+*.sql
+!cashed-it/cashed-it/src/main/resources/db/migration/*.sql
+*.pem
+*.key
+*.p12
+*.jks
